@@ -1,3 +1,9 @@
+# Fault tolerance and recovery (on top of 0.6.0)
+
+`make chaos` runs steady order traffic while the Product, Payment and Order services are killed one by one (Compose, Kubernetes pods, or your own commands), measures time to recover, and ends with ten checks that nothing was lost: one order per idempotency key, no stuck orders, one approved charge per confirmed order, no refused order charged, stock sold equals orders confirmed, read model agrees with what customers were told. `make backup` / `scripts/restore.sh` archive and restore every service volume with checksums; `make dr-drill` destroys all four volumes and restores, reporting RPO and RTO. See "Failure and recovery" in `docs/operations.md`. Files: `scripts/chaos-demo.py`, `scripts/backup.sh`, `scripts/restore.sh`, `scripts/dr-drill.sh`, three `make` targets, `backups/` in `.gitignore`.
+
+**Verified.** Against real running services, SIGKILLing Product, Payment and Order in turn: 243 orders, all ten checks pass; during the Product and Payment outages customers got `202` and every order finished by itself; during the Order outage requests were retried and none duplicated. Halving the Order event log mid-run makes the run report FAILED. The drill restored exactly the orders present at backup time (12 of 15; the 3 placed afterwards are the RPO), a corrupted archive is refused before anything is changed, and the scripts pass `bash -n`.
+
 # Changes in 0.6.0 (from 0.5.0)
 
 An optional Prometheus and Grafana stack: `make observe`. Prometheus scrapes the five existing `/metrics` endpoints; Grafana opens on a provisioned **GoCart overview** dashboard (order pipeline, reconciler backlog, traffic, latency, 5xx, sign-ins). Five alert rules are in `infra/observability/rules.yml`. No service code changed.

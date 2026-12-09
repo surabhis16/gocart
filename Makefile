@@ -31,6 +31,18 @@ observe: ## Same as `up`, plus Prometheus (:9090) and Grafana (:3001)
 down: ## Stop everything and delete its data
 	docker compose -f docker-compose.yml -f docker-compose.cassandra.yml -f docker-compose.observability.yml down -v --remove-orphans
 
+.PHONY: chaos
+chaos: ## Demo: steady orders while Product, Payment and Order are killed; checks nothing was lost
+	./scripts/chaos-demo.py
+
+.PHONY: backup
+backup: ## Back up every service's data volume to backups/
+	./scripts/backup.sh
+
+.PHONY: dr-drill
+dr-drill: ## Rehearse a disaster: destroy all data, restore from backup, report RPO and RTO
+	./scripts/dr-drill.sh
+
 .PHONY: smoke
 smoke: ## End-to-end checks against a fresh running stack
 	./scripts/smoke.sh

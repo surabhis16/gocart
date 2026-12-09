@@ -18,6 +18,7 @@ An e-commerce system built as five Go microservices behind a React storefront, w
 - **Identity done properly.** Authorization-code flow with PKCE through Dex (which fronts Google and GitHub), RS256 token verification, signed stateless sessions, CSRF protection, and a short-lived signed identity the gateway passes on so the Order and Cart services enforce ownership themselves.
 - **Contracts.** OpenAPI 3.0.3 for every service, enforced by a route-drift test; RFC 9457 problem documents; front-end types generated from the specs.
 - **Production-shaped delivery.** Hardened pods, default-deny NetworkPolicies, a Traefik edge with cert-manager HTTPS and rate limits, Kustomize overlays, Terraform for the registry, logs and CI permissions, and GitHub Actions for test, release and end-to-end runs.
+- **Fault tolerance and recovery.** A chaos run keeps customers ordering while Product, Payment and Order are killed with SIGKILL, then proves from outside that every order exists exactly once, every confirmed order has one charge, and no stock was lost. A disaster-recovery drill destroys every data volume, restores from checksummed backups, and reports RPO and RTO (`make chaos`, `make dr-drill`).
 - **Observability.** Structured JSON logs, a request id carried across all five services, Prometheus metrics on each, and an optional Prometheus and Grafana stack with a provisioned dashboard and alert rules (`make observe`): the outage demo shows up as a live graph.
 - **Hosted on Azure over HTTPS.** One command (`scripts/azure-demo.sh up`) creates a VM that runs the released images behind Caddy with a Let's Encrypt certificate and a free Azure DNS name; Google and GitHub sign-in work there, and only ports 80 and 443 are reachable.
 - **Dependency-free back end.** The five Go services use the standard library only: nothing to download, nothing to patch, and a static binary of about 6.5 MB in an empty `scratch` image.
@@ -44,6 +45,8 @@ docker compose up --build        # open http://localhost:3000 and press Sign in 
 ./scripts/smoke.sh               # 123 checks across all five services
 ./scripts/oversell-demo.sh       # many buyers, little stock
 ./scripts/outage-demo.sh         # Product down, then Payment down
+./scripts/chaos-demo.py          # steady orders while services are killed; invariants checked
+./scripts/dr-drill.sh            # destroy all data, restore from backup, report RPO and RTO
 make observe                     # the same stack plus Grafana (:3001) and Prometheus (:9090)
 ```
 
@@ -75,7 +78,7 @@ gocart-umbrella/
 │   ├── syllabus.md           mapping to the course syllabus
 │   ├── openapi/              product.yaml, order.yaml, payment.yaml, cart.yaml
 │   └── diagrams/             Mermaid sources, rendered to SVG and PNG
-├── scripts/                  smoke, oversell-demo, outage-demo, ship, cleanup, bump-version, check-k8s, mint, azure-demo
+├── scripts/                  smoke, oversell-demo, outage-demo, ship, cleanup, bump-version, check-k8s, mint, azure-demo, chaos-demo, backup, restore, dr-drill
 ├── docker-compose.yml        + .cassandra.yml, .observability.yml, .https.yml (Caddy), .ghcr.yml (release images)
 ├── .env.example              sign-in settings for Compose
 ├── .github/workflows/        ci.yml, release.yml

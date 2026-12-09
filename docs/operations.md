@@ -243,6 +243,47 @@ The same overlay works anywhere with a public name and ports 80 and 443: set `PU
 
 **Verified.** The merged compose files expose only ports 80 and 443; Dex and the gateway receive the https address for the issuer, the callback and the public URL; a real Caddy with this Caddyfile redirects http to https (`308`), sends `/dex/*` and `/` to different backends, and sets `Strict-Transport-Security`; the start-up script is valid cloud-init; `azure-demo.sh` passes `shellcheck` and a dry run.
 
+## Failure and recovery
+
+Every service is killed without warning in this section: no graceful shutdown, no chance to flush. What customers see, and what the system does by itself, is shown by two scripts.
+
+### Chaos run: `make chaos`
+
+`scripts/chaos-demo.py` keeps customers ordering (idempotent requests, retried with the same key when there is no answer), then kills the Product, Payment and Order services one after another, brings each back, and measures how long each takes to answer `/healthz` again. When traffic stops and the reconciler has finished, it checks from the outside that nothing was lost:
+
+- every idempotency key maps to exactly one order, and every customer's list matches what they placed
+- no order is stuck half-way, and the reconciler has no work left
+- every confirmed order has one approved charge; no refused or abandoned order was charged
+- stock sold equals orders confirmed (nothing oversold, nothing leaked)
+- the Order service's read model agrees with what customers were told
+- no request got an unexpected status
+
+It exits non-zero if any check fails. Options: `--victims`, `--down`, `--between`, `--workers`; `--mode k8s` deletes pods instead (`-n gocart-staging`), `--mode cmd` takes your own `--kill-cmd` and `--start-cmd`.
+
+| Killed | What customers see | How it recovers |
+|---|---|---|
+| Product | Orders answer `202` (accepted, finishing later) | Order retries with backoff; the reconciler reserves stock once Product is back |
+| Payment | Orders answer `202` | The reconciler captures the charge once Payment is back; the charge key makes a retry safe |
+| Order | No answer for the seconds it is down; the same request is retried | Restart replays `events.log`; the idempotency key returns the same order, never a second |
+| Container or pod dies | Brief gap | Compose `restart: unless-stopped`; Kubernetes recreates the pod on its persistent volume |
+
+### Backup, restore and the disaster drill
+
+```
+make backup                          # backups/gocart-<UTC time>/ : one archive per service volume + MANIFEST
+./scripts/restore.sh backups/gocart-<time>
+make dr-drill                        # the whole rehearsal
+```
+
+`backup.sh` pauses the four services for about a second, archives `product-data`, `order-data`, `payment-data` and `cart-data`, and records a sha256 per archive and the order count in `MANIFEST`. `restore.sh` checks every checksum first (a damaged backup is refused before anything changes), stops the stack, replaces each volume, starts it again and compares the order count with the one recorded.
+
+`dr-drill.sh` rehearses the full loss: orders, backup, more orders, destroy all four volumes, start (empty), restore. It reports the two numbers a recovery plan is judged by:
+
+- **RPO**: orders placed after the last backup are lost; the drill prints how many.
+- **RTO**: seconds from the disaster until orders are taken again.
+
+Backups cover the file store used by the Compose and Azure setups. Copy `backups/` off the machine (`BACKUP_DIR=/mnt/…`), and run `make backup` from cron for a smaller RPO.
+
 ## Managing change
 
 Changes to a microservices system are mostly changes to *contracts* between services, since each service's insides can change freely. Here are the kinds of change, and what GoCart does for each.

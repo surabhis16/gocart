@@ -15,3 +15,5 @@ data/
 *.tfstate.*
 *.tfplan
 *.env
+
+backups/
