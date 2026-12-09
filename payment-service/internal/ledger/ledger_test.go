@@ -280,21 +280,31 @@ func TestConcurrentDuplicateChargesProduceOneCharge(t *testing.T) {
 }
 
 func TestDifferentOrdersDoNotBlockEachOther(t *testing.T) {
-	s, _, _ := open(t)
-	start := time.Now()
-	var wg sync.WaitGroup
-	for i := 0; i < 5; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			_, _, _ = s.Charge("slow_"+string(rune('a'+i)), 100, "INR", "tok_slow")
-		}(i)
+	// Five 10ms charges in parallel take about 10ms; serialised they would take
+	// 50ms or more, every time. A loaded machine can make one run slow, so the
+	// test passes if any of a few runs is fast: a lock that serialised the
+	// charges could never pass.
+	var best time.Duration
+	for attempt := 0; attempt < 5; attempt++ {
+		s, _, _ := open(t)
+		start := time.Now()
+		var wg sync.WaitGroup
+		for i := 0; i < 5; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				_, _, _ = s.Charge("slow_"+string(rune('a'+i)), 100, "INR", "tok_slow")
+			}(i)
+		}
+		wg.Wait()
+		if d := time.Since(start); best == 0 || d < best {
+			best = d
+		}
+		if best <= 45*time.Millisecond {
+			return
+		}
 	}
-	wg.Wait()
-	// Five 10ms charges in parallel; serialised they would take 50ms+.
-	if d := time.Since(start); d > 45*time.Millisecond {
-		t.Fatalf("charges for different orders look serialised: %v", d)
-	}
+	t.Fatalf("charges for different orders look serialised: fastest of 5 runs took %v", best)
 }
 
 func TestLedgerSurvivesARestart(t *testing.T) {
