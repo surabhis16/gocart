@@ -46,6 +46,8 @@ type Server struct {
 	metrics  *metrics
 	adminKey string
 
+	extraGauges func() []Gauge
+
 	identitySecret  []byte // verifies the gateway's assertion; empty: assertions are refused
 	requireIdentity bool   // customer routes answer 401 to a caller that is not signed in
 }
@@ -86,6 +88,9 @@ func (s *Server) gauges() []Gauge {
 			Name: "gocart_orders_pending_work", Help: "Orders that still need the reconciler to finish something, by kind.",
 			Labels: map[string]string{"kind": kind}, Value: float64(len(ids)),
 		})
+	}
+	if s.extraGauges != nil {
+		out = append(out, s.extraGauges()...)
 	}
 	return out
 }

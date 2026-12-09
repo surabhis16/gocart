@@ -1,8 +1,18 @@
-# Fault tolerance and recovery (on top of 0.6.0)
+# Changes in 0.7.0 (from 0.6.0)
 
-`make chaos` runs steady order traffic while the Product, Payment and Order services are killed one by one (Compose, Kubernetes pods, or your own commands), measures time to recover, and ends with ten checks that nothing was lost: one order per idempotency key, no stuck orders, one approved charge per confirmed order, no refused order charged, stock sold equals orders confirmed, read model agrees with what customers were told. `make backup` / `scripts/restore.sh` archive and restore every service volume with checksums; `make dr-drill` destroys all four volumes and restores, reporting RPO and RTO. See "Failure and recovery" in `docs/operations.md`. Files: `scripts/chaos-demo.py`, `scripts/backup.sh`, `scripts/restore.sh`, `scripts/dr-drill.sh`, three `make` targets, `backups/` in `.gitignore`.
+Failure and recovery to run and show, a circuit breaker in the Order service, and HTTPS hosting on Azure.
 
-**Verified.** Against real running services, SIGKILLing Product, Payment and Order in turn: 243 orders, all ten checks pass; during the Product and Payment outages customers got `202` and every order finished by itself; during the Order outage requests were retried and none duplicated. Halving the Order event log mid-run makes the run report FAILED. The drill restored exactly the orders present at backup time (12 of 15; the 3 placed afterwards are the RPO), a corrupted archive is refused before anything is changed, and the scripts pass `bash -n`.
+## Fault tolerance and recovery
+
+`make chaos` runs steady order traffic while the Product, Payment and Order services are killed one by one (Compose, Kubernetes pods, or your own commands), measures time to recover, and ends with ten checks that nothing was lost: one order per idempotency key, no stuck orders, one approved charge per confirmed order, no refused order charged, stock sold equals orders confirmed, read model agrees with what customers were told. `make backup` / `scripts/restore.sh` archive and restore every service volume with checksums; `make dr-drill` destroys all four volumes and restores, reporting RPO and RTO. **Circuit breaker** in the Order service for its Product and Payment calls (`BREAKER_THRESHOLD`, `BREAKER_COOLDOWN`; `gocart_circuit_state` and `gocart_circuit_trips` on `/metrics`, a **Circuit breakers** section in the Grafana dashboard, and a `CircuitOpen` alert). See "Failure and recovery" in `docs/operations.md`. Files: `order-service/internal/breaker/`, `scripts/chaos-demo.py`, `scripts/backup.sh`, `scripts/restore.sh`, `scripts/dr-drill.sh`, three `make` targets, `backups/` in `.gitignore`.
+
+**Verified.** Against real running services, SIGKILLing Product, Payment and Order in turn: 243 orders, all ten checks pass; during the Product and Payment outages customers got `202` and every order finished by itself; during the Order outage requests were retried and none duplicated. Halving the Order event log mid-run makes the run report FAILED. The drill restored exactly the orders present at backup time (12 of 15; the 3 placed afterwards are the RPO), a corrupted archive is refused before anything is changed, and the scripts pass `bash -n`. The breaker: with Payment frozen, orders took 6.1 s each without it and returned in milliseconds once it opened; after Payment resumed the breaker closed and all 24 orders confirmed with nothing pending; declines never open it; against a real Prometheus the breaker queries return both dependencies, `CircuitOpen` fires while Payment hangs and clears when it answers, and the rules pass `promtool`; the Order service tests (breaker, both clients, race detector) pass.
+
+## HTTPS hosting on Azure
+
+`./scripts/azure-demo.sh up <name>` creates an Azure VM that serves GoCart at `https://<name>.<region>.cloudapp.azure.com`: Caddy gets a Let's Encrypt certificate, the VM pulls the published release images from ghcr.io, and only ports 22, 80 and 443 are open. Google and GitHub sign-in work there. `down` removes everything. Files: `docker-compose.https.yml`, `docker-compose.ghcr.yml`, `infra/caddy/Caddyfile`, `scripts/azure-demo.sh`, `PUBLIC_HOST` in `.env.example`, a CI check of the new compose files, and `bump-version.sh` now keeps the release images' version in step. See "Hosting on Azure over HTTPS" in `docs/operations.md`.
+
+**Verified.** The merged compose files expose only 80 and 443; a real Caddy redirects http to https, routes `/dex/*` and `/` to different backends and sets HSTS; the start-up script is valid cloud-init; the script passes `shellcheck` and a dry run; a version bump up and back leaves every file identical.
 
 # Changes in 0.6.0 (from 0.5.0)
 
@@ -11,13 +21,6 @@ An optional Prometheus and Grafana stack: `make observe`. Prometheus scrapes the
 Also documented: the **wishlist** added to the Cart service and the storefront (a heart on products, a Wishlist page, Move to Wishlist from the cart). `docs/architecture.md` has a "Wishlists" section, `docs/seed.md` a new job (J18) and its operations, and the smoke test checks it (123 checks in all, passing). Files: `docker-compose.observability.yml`, `infra/observability/`, a `make observe` target, a compose check in CI, and a section in `docs/operations.md`.
 
 **Verified.** `smoke.sh` passes all 123 checks, wishlist included; 295 Go tests (354 with subtests) and 53 front-end tests pass. Every dashboard query returns data from a real Prometheus scraping the five running services; an induced Payment outage raises `gocart_orders_pending_work` and it drains to zero on recovery; `ServiceDown` fires 15 seconds into an outage and clears on recovery; the compose files merge cleanly (`docker compose config`); the rules pass `promtool`.
-
-
-# HTTPS hosting on Azure (on top of 0.6.0)
-
-`./scripts/azure-demo.sh up <name>` creates an Azure VM that serves GoCart at `https://<name>.<region>.cloudapp.azure.com`: Caddy gets a Let's Encrypt certificate, the VM pulls the published release images from ghcr.io, and only ports 22, 80 and 443 are open. Google and GitHub sign-in work there. `down` removes everything. Files: `docker-compose.https.yml`, `docker-compose.ghcr.yml`, `infra/caddy/Caddyfile`, `scripts/azure-demo.sh`, `PUBLIC_HOST` in `.env.example`, a CI check of the new compose files, and `bump-version.sh` now keeps the release images' version in step. See "Hosting on Azure over HTTPS" in `docs/operations.md`.
-
-**Verified.** The merged compose files expose only 80 and 443; a real Caddy redirects http to https, routes `/dex/*` and `/` to different backends and sets HSTS; the start-up script is valid cloud-init; the script passes `shellcheck` and a dry run; a version bump up and back leaves every file identical.
 
 # Changes in 0.5.0 (from 0.4.0)
 

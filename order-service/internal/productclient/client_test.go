@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"gocart/order-service/internal/breaker"
 	"gocart/order-service/internal/domain"
 	"gocart/order-service/internal/reqid"
 )
@@ -216,5 +217,26 @@ func TestOrderIDIsEscapedInThePath(t *testing.T) {
 	_ = fast(srv.URL).Release(context.Background(), "a/b c")
 	if raw != "/reservations/a%2Fb%20c" {
 		t.Errorf("path = %q", raw)
+	}
+}
+
+func TestOpenBreakerSkipsTheProductService(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	br := breaker.New("product-service", 2, time.Minute)
+	c := New(srv.URL, WithAttempts(1), WithBackoff(time.Millisecond), WithBreaker(br))
+	for i := 0; i < 2; i++ {
+		_ = c.Release(context.Background(), "ord_1")
+	}
+	before := hits.Load()
+	if err := c.Release(context.Background(), "ord_1"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("want ErrUnavailable, got %v", err)
+	}
+	if hits.Load() != before {
+		t.Fatal("the service was called while the breaker was open")
 	}
 }

@@ -270,6 +270,10 @@ func WithIdentity(secret []byte, require bool) Option {
 	return func(s *Server) { s.identitySecret, s.requireIdentity = secret, require }
 }
 
+// WithGauges adds gauges that are computed each time /metrics is read, such as
+// the state of the circuit breakers.
+func WithGauges(f func() []Gauge) Option { return func(s *Server) { s.extraGauges = f } }
+
 // WithVersion labels gocart_build_info.
 func WithVersion(v string) Option { return func(s *Server) { s.metrics.version = v } }
 

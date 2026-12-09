@@ -267,6 +267,14 @@ It exits non-zero if any check fails. Options: `--victims`, `--down`, `--between
 | Order | No answer for the seconds it is down; the same request is retried | Restart replays `events.log`; the idempotency key returns the same order, never a second |
 | Container or pod dies | Brief gap | Compose `restart: unless-stopped`; Kubernetes recreates the pod on its persistent volume |
 
+### Circuit breakers
+
+The Order service wraps its calls to the Product and Payment services in a circuit breaker (`order-service/internal/breaker`). Retries already protect one call; the breaker protects the caller from a service that stays down or hangs. After `BREAKER_THRESHOLD` calls in a row with no answer (default 5; each call has already used its three tries), the breaker opens and the service is not called for `BREAKER_COOLDOWN` (default 10s). Then one probe call goes through: an answer closes the breaker, no answer keeps it open for another cool-down. `BREAKER_THRESHOLD=0` turns it off.
+
+An open breaker answers exactly like an unreachable service, so a customer gets `202` and the reconciler finishes the order later. Only a missing answer or a 5xx counts: a declined card or "insufficient stock" is an answer and never opens it.
+
+The **Circuit breakers** section of the Grafana dashboard plots both, and the `CircuitOpen` alert fires when a breaker has been open for 5 seconds. `/metrics` shows it: `gocart_circuit_state{target}` (0 closed, 1 half-open, 2 open) and `gocart_circuit_trips{target}`. With Payment hanging (not just refused), a customer's order took 6.1 s (three 2 s tries) every time without the breaker; with it, the first few took 6.1 s and every call after the breaker opened returned in a few milliseconds, then the breaker closed and the backlog drained once Payment answered again.
+
 ### Backup, restore and the disaster drill
 
 ```
@@ -424,8 +432,9 @@ Grafana is on <http://localhost:3001> (user `admin`, password `gocart-demo`, or 
 | The order pipeline | orders by status, the reconciler backlog by kind, charges by status, carts, stock units |
 | Traffic and health | requests per second, 5xx per second, p95 latency per service, responses by status code, the busiest routes |
 | Sign-in and rejections | sign-ins by result, identity assertions refused, admin keys rejected |
+| Circuit breakers | the state of each breaker over time (closed, half-open, open) and how many times each has opened |
 
-Run `./scripts/outage-demo.sh` with the dashboard open: **Reconciler backlog by kind** climbs when the Product or Payment service goes down and drains to zero when it returns, and `ServiceDown` fires after 15 seconds of an outage and clears when the service returns (`OrdersStuck` fires if an outage lasts over a minute). The rules are in `infra/observability/rules.yml` (service down, orders stuck, compensation not landing, 5xx above 5%, identity rejections) and are visible under Alerts in Prometheus; nothing is sent anywhere.
+Run `./scripts/outage-demo.sh` with the dashboard open: **Reconciler backlog by kind** climbs when the Product or Payment service goes down and drains to zero when it returns, and `ServiceDown` fires after 15 seconds of an outage and clears when the service returns (`OrdersStuck` fires if an outage lasts over a minute). The rules are in `infra/observability/rules.yml` (service down, orders stuck, compensation not landing, 5xx above 5%, identity rejections, circuit open) and are visible under Alerts in Prometheus; nothing is sent anywhere.
 
 Prometheus scrapes every five seconds and keeps seven days. Both containers listen on this machine only; to reach them from another machine (a VM, say), set `OBSERVE_BIND=0.0.0.0` and change the Grafana password first.
 

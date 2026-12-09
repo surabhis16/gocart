@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"gocart/order-service/internal/breaker"
 	"gocart/order-service/internal/reqid"
 )
 
@@ -55,6 +56,7 @@ type Client struct {
 	hc       *http.Client
 	attempts int
 	backoff  time.Duration
+	br       *breaker.Breaker
 }
 
 // Option configures a Client.
@@ -74,6 +76,11 @@ func WithAttempts(n int) Option {
 
 // WithBackoff sets the pause before the first retry; it doubles each time.
 func WithBackoff(d time.Duration) Option { return func(c *Client) { c.backoff = d } }
+
+// WithBreaker makes the client fail at once, without calling the service,
+// while the breaker is open. Failing this way is the same ErrUnavailable as a
+// timeout: the order stays pending and the reconciler tries again later.
+func WithBreaker(b *breaker.Breaker) Option { return func(c *Client) { c.br = b } }
 
 // New returns a client for the Payment service at baseURL.
 func New(baseURL string, opts ...Option) *Client {
@@ -153,6 +160,9 @@ func retryable(status int) bool {
 // roundTrip sends a request, retrying only when the outcome is unknown. It
 // returns a definite status and body, or ErrUnavailable.
 func (c *Client) roundTrip(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+	if err := c.br.Allow(); err != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
 	var last error
 	delay := c.backoff
 	for attempt := 1; attempt <= c.attempts; attempt++ {
@@ -160,12 +170,14 @@ func (c *Client) roundTrip(ctx context.Context, method, path string, body []byte
 			select {
 			case <-time.After(delay):
 			case <-ctx.Done():
+				c.br.Cancel()
 				return 0, nil, fmt.Errorf("%w: %v", ErrUnavailable, ctx.Err())
 			}
 			delay *= 2
 		}
 		req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
 		if err != nil {
+			c.br.Cancel()
 			return 0, nil, err
 		}
 		req.Header.Set("Accept", "application/json")
@@ -190,8 +202,10 @@ func (c *Client) roundTrip(ctx context.Context, method, path string, body []byte
 			last = fmt.Errorf("status %d", resp.StatusCode)
 			continue
 		}
+		c.br.Record(true)
 		return resp.StatusCode, b, nil
 	}
+	c.br.Record(false)
 	return 0, nil, fmt.Errorf("%w: %v", ErrUnavailable, last)
 }
 

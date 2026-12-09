@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"gocart/order-service/internal/breaker"
 	"gocart/order-service/internal/reqid"
 )
 
@@ -200,5 +201,67 @@ func TestCancelledContextStopsRetrying(t *testing.T) {
 	_, err := New(srv.URL, WithBackoff(time.Hour)).Charge(ctx, "o", 1, "INR", "tok_x")
 	if !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOpenBreakerFailsFastAndRecoversWhenTheServiceDoes(t *testing.T) {
+	var hits atomic.Int32
+	var healthy atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if !healthy.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(approved))
+	}))
+	defer srv.Close()
+
+	br := breaker.New("payment-service", 2, time.Second)
+	c := fast(srv.URL, WithAttempts(1), WithBreaker(br))
+	charge := func() error {
+		_, err := c.Charge(context.Background(), "ord_1", 100, "INR", "tok_visa")
+		return err
+	}
+
+	for i := 0; i < 2; i++ {
+		if err := charge(); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	before := hits.Load()
+	err := charge()
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, breaker.ErrOpen) {
+		t.Fatalf("an open breaker must answer ErrUnavailable (circuit open), got %v", err)
+	}
+	if hits.Load() != before {
+		t.Fatal("the service was called while the breaker was open")
+	}
+
+	healthy.Store(true)
+	time.Sleep(1100 * time.Millisecond) // cool-down
+	if err := charge(); err != nil {
+		t.Fatalf("probe after the cool-down: %v", err)
+	}
+	if s := br.Snapshot(); s.State != breaker.Closed {
+		t.Fatalf("breaker should be closed again, is %v", s.State)
+	}
+}
+
+func TestADeclineIsAnAnswerAndDoesNotOpenTheBreaker(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusPaymentRequired)
+		_, _ = w.Write([]byte(`{"type":"urn:gocart:problem:card-declined"}`))
+	}))
+	defer srv.Close()
+	br := breaker.New("payment-service", 2, time.Second)
+	c := fast(srv.URL, WithAttempts(1), WithBreaker(br))
+	for i := 0; i < 5; i++ {
+		_, _ = c.Charge(context.Background(), "ord_1", 100, "INR", "tok_visa")
+	}
+	if s := br.Snapshot(); s.State != breaker.Closed || s.Trips != 0 {
+		t.Fatalf("declines must not trip the breaker: %+v", s)
 	}
 }

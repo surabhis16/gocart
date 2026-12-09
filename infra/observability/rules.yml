@@ -39,3 +39,10 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "{{ $labels.service }} refused many identity assertions: a wrong secret, or someone forging headers"
+
+      - alert: CircuitOpen
+        expr: gocart_circuit_state == 2
+        for: 5s
+        labels: {severity: warning}
+        annotations:
+          summary: "The Order service has stopped calling {{ $labels.target }} (circuit open); orders wait for the reconciler"

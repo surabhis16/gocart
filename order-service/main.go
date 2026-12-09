@@ -16,6 +16,8 @@
 //	ADMIN_KEY    shared secret for admin endpoints   (unset: they refuse everything)
 //	IDENTITY_SECRET  signs the gateway's identity assertion (32+ characters)
 //	REQUIRE_IDENTITY "true": customer routes refuse callers that are not signed in
+//	BREAKER_THRESHOLD calls in a row with no answer before a dependency is not called (default 5; 0 = off)
+//	BREAKER_COOLDOWN  how long it is left alone before one probe call (default 10s)
 //	LOG_LEVEL            debug | info | warn | error               (default info)
 //
 // The cassandra store is compiled in only with `-tags cassandra`.
@@ -32,9 +34,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
+	"gocart/order-service/internal/breaker"
 	"gocart/order-service/internal/eventstore"
 	"gocart/order-service/internal/httpapi"
 	"gocart/order-service/internal/identity"
@@ -88,8 +92,32 @@ func run(log *slog.Logger, port string) error {
 		return errors.New("PAYMENT_TTL must be a duration of at least 1s, for example 15m")
 	}
 
-	products := productclient.New(env("PRODUCT_URL", "http://localhost:8080"))
-	payments := paymentclient.New(env("PAYMENT_URL", "http://localhost:8082"))
+	// Circuit breakers: after BREAKER_THRESHOLD calls in a row with no answer
+	// a dependency is not called for BREAKER_COOLDOWN, then probed once.
+	// BREAKER_THRESHOLD=0 turns them off.
+	threshold, err := strconv.Atoi(env("BREAKER_THRESHOLD", "5"))
+	if err != nil || threshold < 0 {
+		return errors.New("BREAKER_THRESHOLD must be a whole number, 0 or more")
+	}
+	cooldown, err := time.ParseDuration(env("BREAKER_COOLDOWN", "10s"))
+	if err != nil || cooldown < time.Second {
+		return errors.New("BREAKER_COOLDOWN must be a duration of at least 1s, for example 10s")
+	}
+	productBreaker := breaker.New("product-service", threshold, cooldown)
+	paymentBreaker := breaker.New("payment-service", threshold, cooldown)
+	products := productclient.New(env("PRODUCT_URL", "http://localhost:8080"), productclient.WithBreaker(productBreaker))
+	payments := paymentclient.New(env("PAYMENT_URL", "http://localhost:8082"), paymentclient.WithBreaker(paymentBreaker))
+	circuits := func() []httpapi.Gauge {
+		var out []httpapi.Gauge
+		for _, b := range []*breaker.Breaker{productBreaker, paymentBreaker} {
+			sn := b.Snapshot()
+			l := map[string]string{"target": sn.Name}
+			out = append(out,
+				httpapi.Gauge{Name: "gocart_circuit_state", Help: "Circuit breaker state per dependency: 0 closed, 1 half-open, 2 open.", Labels: l, Value: float64(sn.State)},
+				httpapi.Gauge{Name: "gocart_circuit_trips", Help: "Times the circuit breaker has opened since start.", Labels: l, Value: float64(sn.Trips)})
+		}
+		return out
+	}
 	svc, err := service.New(store, products, payments, log, service.WithPaymentTTL(ttl), service.WithResync(resync))
 	if err != nil {
 		return err
@@ -102,7 +130,7 @@ func run(log *slog.Logger, port string) error {
 
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           httpapi.New(svc, log, apiOptions(log)...).Handler(),
+		Handler:           httpapi.New(svc, log, append(apiOptions(log), httpapi.WithGauges(circuits))...).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second, // placing an order waits on the Product and Payment services
