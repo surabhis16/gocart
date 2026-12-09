@@ -32,7 +32,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: web-service
-          image: gocart/web-service:0.7.0
+          image: gocart/web-service:0.7.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -82,3 +82,18 @@ spec:
     app.kubernetes.io/name: web-service
   ports:
     - { name: http, port: 3000, targetPort: http }
+---
+# Keep at least one gateway pod serving while a node is drained or upgraded.
+# Only the gateway has this: the other services run one replica on a volume, and
+# a budget of "one available" on a single pod would make a drain wait forever.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web-service
+  labels:
+    app.kubernetes.io/name: web-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web-service

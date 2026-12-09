@@ -1,3 +1,9 @@
+# Changes in 0.7.1 (from 0.7.0)
+
+The Kubernetes web gateway (two replicas) now has a `PodDisruptionBudget` (`minAvailable: 1`), so a node drain evicts its pods one at a time and never takes both down at once. The Payment service's parallel-charges test is no longer sensitive to a slow machine. See "Node maintenance on Kubernetes" in `docs/operations.md`. No service code changed.
+
+**Verified.** `check-k8s.py` validates the budget with the other 27 objects (28 in all, schema-valid against Kubernetes 1.31, structure checks passing); the parallel-charges test passes 20 runs in a row under the race detector, and still fails if the charges are serialised.
+
 # Changes in 0.7.0 (from 0.6.0)
 
 Failure and recovery to run and show, a circuit breaker in the Order service, and HTTPS hosting on Azure.

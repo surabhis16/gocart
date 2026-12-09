@@ -261,6 +261,6 @@ Three questions are kept apart: *who is this* (an identity provider answers), *m
 | **Identity** | A server-side session table for instant sign-out, per-person admin roles verified by the services, mutual TLS between services |
 | **Secrets** | An external secrets manager with rotation, in place of Kubernetes Secrets |
 | **Observability** | Prometheus and Grafana on Kubernetes (they run under Compose), alert delivery through Alertmanager, central logs, and OpenTelemetry traces built on the existing request id |
-| **Resilience** | Autoscaling, pod disruption budgets, and resource limits tuned from load tests |
+| **Resilience** | Autoscaling, disruption budgets for the stateful services (once they run more than one replica), and resource limits tuned from load tests |
 | **Delivery** | Image scanning and signing, and GitOps with Argo CD or Flux in place of `ship.sh`; applying the Terraform to a cloud account |
 | **Catalogue and carts** | A database for the catalogue as it grows; short-lived stock reservation when an item is added to a cart |

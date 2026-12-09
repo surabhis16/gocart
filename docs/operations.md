@@ -124,7 +124,7 @@ The manifests make a few choices on purpose; each is commented in the YAML:
 - **Hardened pods:** non-root, read-only root filesystem, all capabilities dropped, default seccomp profile, resource limits.
 - **Cassandra** is a one-node StatefulSet with a headless Service and a volume claim template.
 
-`python3 scripts/check-k8s.py` validates all of it without a cluster: all 27 objects against the Kubernetes 1.31 API schemas (unknown fields are errors), then selector and label matches, probe ports, Service targets, overlay references, image tags against `VERSION`, that every service caller is admitted by a NetworkPolicy, that the public address agrees between the gateway, Dex and the route, the Dex environment and theme, the edge objects.
+`python3 scripts/check-k8s.py` validates all of it without a cluster: all 28 objects against the Kubernetes 1.31 API schemas (unknown fields are errors), then selector and label matches, probe ports, Service targets, overlay references, image tags against `VERSION`, that every service caller is admitted by a NetworkPolicy, that the public address agrees between the gateway, Dex and the route, the Dex environment and theme, the edge objects.
 
 ## Infrastructure as code
 
@@ -274,6 +274,19 @@ The Order service wraps its calls to the Product and Payment services in a circu
 An open breaker answers exactly like an unreachable service, so a customer gets `202` and the reconciler finishes the order later. Only a missing answer or a 5xx counts: a declined card or "insufficient stock" is an answer and never opens it.
 
 The **Circuit breakers** section of the Grafana dashboard plots both, and the `CircuitOpen` alert fires when a breaker has been open for 5 seconds. `/metrics` shows it: `gocart_circuit_state{target}` (0 closed, 1 half-open, 2 open) and `gocart_circuit_trips{target}`. With Payment hanging (not just refused), a customer's order took 6.1 s (three 2 s tries) every time without the breaker; with it, the first few took 6.1 s and every call after the breaker opened returned in a few milliseconds, then the breaker closed and the backlog drained once Payment answered again.
+
+### Node maintenance on Kubernetes: the gateway's disruption budget
+
+The web gateway runs two replicas behind a `PodDisruptionBudget` (`minAvailable: 1`, in `infra/k8s/base/web-service.yaml`). When a node is drained for an upgrade, Kubernetes evicts the gateway pods one at a time and refuses an eviction that would leave none serving. To see it:
+
+```
+kubectl -n gocart-staging get pdb web-service            # ALLOWED DISRUPTIONS 1 while both pods run
+kubectl -n gocart-staging delete pod -l app.kubernetes.io/name=web-service --wait=false   # one at a time is fine
+kubectl drain <node> --ignore-daemonsets --delete-emptydir-data   # evictions respect the budget
+kubectl uncordon <node>
+```
+
+The stateful services (Product, Order, Payment, Cart) run one replica each on a volume and are restarted on their volume after a drain; the chaos run's `--mode k8s` shows that recovery. They have no budget on purpose: "one available" on a single pod would make a drain wait forever.
 
 ### Backup, restore and the disaster drill
 

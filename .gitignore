@@ -16,4 +16,6 @@ data/
 *.tfplan
 *.env
 
+
 backups/
+.venv/

@@ -11,17 +11,17 @@ name: gocart
 
 services:
   product-service:
-    image: ${GOCART_REGISTRY:-ghcr.io/surabhis16/gocart}/product-service:${VERSION:-0.7.0}
+    image: ${GOCART_REGISTRY:-ghcr.io/surabhis16/gocart}/product-service:${VERSION:-0.7.1}
     pull_policy: always
   order-service:
-    image: ${GOCART_REGISTRY:-ghcr.io/surabhis16/gocart}/order-service:${VERSION:-0.7.0}
+    image: ${GOCART_REGISTRY:-ghcr.io/surabhis16/gocart}/order-service:${VERSION:-0.7.1}
     pull_policy: always
   payment-service:
-    image: ${GOCART_REGISTRY:-ghcr.io/surabhis16/gocart}/payment-service:${VERSION:-0.7.0}
+    image: ${GOCART_REGISTRY:-ghcr.io/surabhis16/gocart}/payment-service:${VERSION:-0.7.1}
     pull_policy: always
   cart-service:
-    image: ${GOCART_REGISTRY:-ghcr.io/surabhis16/gocart}/cart-service:${VERSION:-0.7.0}
+    image: ${GOCART_REGISTRY:-ghcr.io/surabhis16/gocart}/cart-service:${VERSION:-0.7.1}
     pull_policy: always
   web-service:
-    image: ${GOCART_REGISTRY:-ghcr.io/surabhis16/gocart}/web-service:${VERSION:-0.7.0}
+    image: ${GOCART_REGISTRY:-ghcr.io/surabhis16/gocart}/web-service:${VERSION:-0.7.1}
     pull_policy: always

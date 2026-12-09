@@ -42,7 +42,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: payment-service
-          image: gocart/payment-service:0.7.0
+          image: gocart/payment-service:0.7.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

@@ -41,7 +41,7 @@ spec:
       terminationGracePeriodSeconds: 20
       containers:
         - name: product-service
-          image: gocart/product-service:0.7.0
+          image: gocart/product-service:0.7.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
